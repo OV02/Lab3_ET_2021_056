@@ -1,93 +1,186 @@
-#define F_CPU 16000000UL
-
 #include <avr/io.h>
 #include <avr/interrupt.h>
 #include <util/delay.h>
 
-volatile uint8_t emergency = 0;
-volatile uint8_t pedestrian = 0;
-volatile uint8_t maintenance = 0;
+volatile uint8_t emergencyFlag = 0;
+volatile uint8_t pedestrianFlag = 0;
+volatile uint8_t maintenanceModeFlag = 0;
+
+void allOFF()
+{
+    PORTB &= ~(1 << PB0);
+    PORTB &= ~(1 << PB1);
+    PORTB &= ~(1 << PB2);
+    PORTB &= ~(1 << PB3);
+    PORTB &= ~(1 << PB4);
+}
+
+void roadGreenMode()
+{
+    PORTB |= (1 << PB2);
+    PORTB &= ~(1 << PB0);
+    PORTB &= ~(1 << PB1);
+    PORTB |= (1 << PB3);
+    PORTB &= ~(1 << PB4);
+}
+
+void roadRedMode()
+{
+    PORTB |= (1 << PB0);
+    PORTB &= ~(1 << PB2);
+    PORTB &= ~(1 << PB1);
+    PORTB |= (1 << PB4);
+    PORTB &= ~(1 << PB3);
+}
+
+void emergencyMode()
+{
+    allOFF();
+
+    PORTB |= (1 << PB2);
+    PORTB |= (1 << PB3);
+
+    for (int i = 0; i < 100; i++)
+    {
+        _delay_ms(100);
+    }
+
+    emergencyFlag = 0;
+}
+
+void pedestrianMode()
+{
+    PORTB |= (1 << PB1);
+
+    for (int i = 0; i < 50; i++)
+    {
+        _delay_ms(100);
+    }
+
+    PORTB |= (1 << PB0);
+    PORTB &= ~(1 << PB2);
+    PORTB &= ~(1 << PB1);
+    PORTB |= (1 << PB4);
+    PORTB &= ~(1 << PB3);
+
+    for (int i = 0; i < 100; i++)
+    {
+        _delay_ms(100);
+    }
+
+    pedestrianFlag = 0;
+}
+
+void maintenanceMode()
+{
+    while (maintenanceModeFlag)
+    {
+        allOFF();
+
+        PORTB |= (1 << PB1);
+
+        _delay_ms(500);
+
+        PORTB &= ~(1 << PB1);
+
+        _delay_ms(500);
+    }
+}
 
 ISR(INT0_vect)
 {
-    emergency = 1;
+    emergencyFlag = 1;
 }
 
 ISR(INT1_vect)
 {
-    pedestrian = 1;
+    pedestrianFlag = 1;
 }
 
 ISR(PCINT2_vect)
 {
-    maintenance = 1;
+    if (!(PIND & (1 << PD4)))
+    {
+        _delay_ms(50);
+
+        if (!(PIND & (1 << PD4)))
+        {
+            maintenanceModeFlag ^= 1;
+
+            while (!(PIND & (1 << PD4)));
+        }
+    }
 }
 
 int main(void)
 {
-    DDRC = 0x1F;
+    DDRB |= (1 << PB0);
+    DDRB |= (1 << PB1);
+    DDRB |= (1 << PB2);
+    DDRB |= (1 << PB3);
+    DDRB |= (1 << PB4);
 
-    DDRD &= ~((1 << PD2) | (1 << PD3) | (1 << PD4));
-    PORTD |= (1 << PD2) | (1 << PD3) | (1 << PD4);
+    DDRD &= ~(1 << PD2);
+    DDRD &= ~(1 << PD3);
+    DDRD &= ~(1 << PD4);
 
-    EICRA |= (1 << ISC01) | (1 << ISC11);
+    PORTD |= (1 << PD2);
+    PORTD |= (1 << PD3);
+    PORTD |= (1 << PD4);
 
-    EIMSK |= (1 << INT0) | (1 << INT1);
+    EICRA |= (1 << ISC01);
+    EICRA &= ~(1 << ISC00);
+
+    EICRA |= (1 << ISC11);
+    EICRA &= ~(1 << ISC10);
+
+    EIMSK |= (1 << INT0);
+    EIMSK |= (1 << INT1);
 
     PCICR |= (1 << PCIE2);
+
     PCMSK2 |= (1 << PCINT20);
 
     sei();
 
     while (1)
     {
-        if (emergency)
+        if (maintenanceModeFlag)
         {
-            PORTC = (1 << PC2) | (1 << PC3);
-            _delay_ms(10000);
-            emergency = 0;
+            maintenanceMode();
         }
 
-        else if (pedestrian)
+        else if (emergencyFlag)
         {
-            PORTC |= (1 << PC1);
-            _delay_ms(5000);
-
-            PORTC = (1 << PC0) | (1 << PC4);
-            _delay_ms(10000);
-
-            pedestrian = 0;
+            emergencyMode();
         }
 
-        else if (maintenance)
+        else if (pedestrianFlag)
         {
-            while (maintenance)
-            {
-                PORTC = (1 << PC1);
-                _delay_ms(500);
-
-                PORTC = 0;
-                _delay_ms(500);
-
-                if (!(PIND & (1 << PD4)))
-                {
-                    _delay_ms(200);
-
-                    if (!(PIND & (1 << PD4)))
-                    {
-                        maintenance = 0;
-                    }
-                }
-            }
+            pedestrianMode();
         }
 
         else
         {
-            PORTC = (1 << PC0) | (1 << PC4);
-            _delay_ms(5000);
+            roadGreenMode();
 
-            PORTC = (1 << PC2) | (1 << PC3);
-            _delay_ms(5000);
+            for (int i = 0; i < 50; i++)
+            {
+                _delay_ms(100);
+
+                if (maintenanceModeFlag || emergencyFlag || pedestrianFlag)
+                    break;
+            }
+
+            roadRedMode();
+
+            for (int i = 0; i < 50; i++)
+            {
+                _delay_ms(100);
+
+                if (maintenanceModeFlag || emergencyFlag || pedestrianFlag)
+                    break;
+            }
         }
     }
 }
